@@ -73,7 +73,8 @@ def load_docs() -> int:
         alt = Path(__file__).resolve().parents[1] / "docs"
         docs_dir = alt if alt.is_dir() else docs_dir
     loaded: list[dict] = []
-    for path in sorted(docs_dir.glob("*.md")) if docs_dir.is_dir() else []:
+    # Only SOP documents — not ARCHITECTURE.md or other prose in /docs.
+    for path in sorted(docs_dir.glob("SOP-*.md")) if docs_dir.is_dir() else []:
         text = path.read_text(encoding="utf-8")
         m = re.search(r"doc_id:\s*(\S+)", text)
         t = re.search(r"title:\s*(.+)", text)
