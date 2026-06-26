@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.env
+.venv/
+.venv-test/
+venv/
+*.egg-info/
+.pytest_cache/
+node_modules/
+dist/
+build/
+
+# Local Claude Code settings
+.claude/
