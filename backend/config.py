@@ -18,7 +18,8 @@ class Settings(BaseSettings):
 
     # Vector store config
     qdrant_collection: str = "events"
-    vector_size: int = 384
+    vector_size: int = 384  # matches BAAI/bge-small-en-v1.5
+    embed_model: str = "BAAI/bge-small-en-v1.5"  # local fastembed model (CPU)
 
     # Rolling Redis cache config
     recent_events_key: str = "events:recent"

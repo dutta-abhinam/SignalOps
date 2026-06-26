@@ -12,9 +12,7 @@ Latency rules enforced here:
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
-import random
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -34,14 +32,32 @@ logger = get_logger(__name__)
 # --------------------------------------------------------------------------- #
 # Embeddings
 # --------------------------------------------------------------------------- #
-# Deterministic placeholder embedding so the stack runs with zero external model
-# dependencies. It is fast (good for latency benchmarks) but semantically random
-# — swap for a real model (e.g. fastembed BAAI/bge-small) before relying on
-# semantic-search *quality*. The BM25 path is unaffected and stays meaningful.
+# Real local embeddings via fastembed (BAAI/bge-small-en-v1.5, 384-dim, ONNX on
+# CPU). Chosen for latency: it runs in-process with no network egress (the same
+# co-location argument that picked Qdrant — see docs/ARCHITECTURE.md). The model
+# is baked into the image at build time, so cold-start needs no download.
+#
+# fastembed's model is synchronous and CPU-bound; callers wrap `embed` in
+# `asyncio.to_thread` so it never blocks the event loop.
+_embed_model = None
+
+
+def _get_embed_model():
+    global _embed_model
+    if _embed_model is None:
+        from fastembed import TextEmbedding  # heavy import; load lazily
+        _embed_model = TextEmbedding(model_name=settings.embed_model)
+    return _embed_model
+
+
 def embed(text: str) -> list[float]:
-    seed = int.from_bytes(hashlib.sha256(text.encode("utf-8")).digest()[:8], "big")
-    rng = random.Random(seed)
-    return [rng.uniform(-1.0, 1.0) for _ in range(settings.vector_size)]
+    model = _get_embed_model()
+    return next(iter(model.embed([text]))).tolist()
+
+
+def warmup_embeddings() -> None:
+    """Load + JIT the embedding model so the first request isn't slow."""
+    embed("warmup")
 
 
 # --------------------------------------------------------------------------- #
@@ -62,6 +78,7 @@ async def init_clients() -> Clients:
     qdrant = AsyncQdrantClient(url=settings.qdrant_url)
     clients = Clients(pg_pool=pg_pool, redis=redis, qdrant=qdrant)
     await ensure_schema(clients)
+    await asyncio.to_thread(warmup_embeddings)  # load the model before serving
     logger.info("clients initialised", extra={"stage": "startup", "status": "ok"})
     return clients
 
@@ -146,7 +163,7 @@ async def write_postgres(clients: Clients, event: Any) -> None:
 async def write_qdrant(clients: Clients, event: Any) -> None:
     eid = str(event.event_id)
     async with stage_timer(logger, "qdrant_write", eid, event_type=event.event_type):
-        vector = embed(event.searchable_text())
+        vector = await asyncio.to_thread(embed, event.searchable_text())
         await clients.qdrant.upsert(
             collection_name=settings.qdrant_collection,
             points=[
@@ -436,10 +453,11 @@ async def semantic_search(
 ) -> list[dict]:
     """Qdrant vector search returning [{event_id, score, payload}]."""
     qfilter = _qdrant_filter(machine_id, event_type)
+    vector = await asyncio.to_thread(embed, query)
     async with stage_timer(logger, "qdrant_semantic_search", count=limit):
         hits = await clients.qdrant.query_points(
             collection_name=settings.qdrant_collection,
-            query=embed(query),
+            query=vector,
             limit=limit,
             query_filter=qfilter,
             with_payload=True,
