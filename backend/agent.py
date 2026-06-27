@@ -129,22 +129,37 @@ async def _stream_llm(
             yield ev
         return
 
-    async with client.messages.stream(
-        model=settings.llm_fast_model,
-        max_tokens=settings.llm_max_tokens,
-        system=system,
-        messages=[{"role": "user", "content": user_content}],
-    ) as stream:
-        async for text in stream.text_stream:
-            yield {"type": "delta", "text": text}
-        final = await stream.get_final_message()
-        u = final.usage
-        yield {"type": "usage", "usage": {
-            "input_tokens": u.input_tokens,
-            "output_tokens": u.output_tokens,
-            "cache_read_input_tokens": getattr(u, "cache_read_input_tokens", 0) or 0,
-            "cache_creation_input_tokens": getattr(u, "cache_creation_input_tokens", 0) or 0,
-        }}
+    # Live Haiku, with graceful degradation: if the API call fails (e.g. no
+    # credit, bad key, transient network) before any tokens stream, fall back to
+    # the grounded mock so the UI shows an answer instead of breaking the stream.
+    streamed = False
+    try:
+        async with client.messages.stream(
+            model=settings.llm_fast_model,
+            max_tokens=settings.llm_max_tokens,
+            system=system,
+            messages=[{"role": "user", "content": user_content}],
+        ) as stream:
+            async for text in stream.text_stream:
+                streamed = True
+                yield {"type": "delta", "text": text}
+            final = await stream.get_final_message()
+            u = final.usage
+            yield {"type": "usage", "usage": {
+                "input_tokens": u.input_tokens,
+                "output_tokens": u.output_tokens,
+                "cache_read_input_tokens": getattr(u, "cache_read_input_tokens", 0) or 0,
+                "cache_creation_input_tokens": getattr(u, "cache_creation_input_tokens", 0) or 0,
+            }}
+    except Exception as exc:  # noqa: BLE001
+        logger.error("live LLM call failed; falling back to mock",
+                     extra={"stage": "llm_call", "status": "error"})
+        if not streamed:
+            async for ev in _mock_stream(user_content):
+                yield ev
+        else:
+            yield {"type": "delta", "text": "\n[live LLM response interrupted]"}
+        yield {"type": "usage", "usage": {"error": str(exc)[:200]}}
 
 
 async def _mock_stream(user_content: str) -> AsyncIterator[dict]:
