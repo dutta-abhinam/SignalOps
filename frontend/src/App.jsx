@@ -56,14 +56,12 @@ export default function App() {
         <LatencyPanel recMs={recMs} retrievalMs={retrievalMs} />
       </header>
 
-      <main className="grid">
-        <section className="col">
+      <main className="layout">
+        <QueryInterface onRetrieval={setRetrievalMs} />
+        <div className="grid">
           <RecommendationFeed recs={recs} />
-        </section>
-        <section className="col">
-          <QueryInterface onRetrieval={setRetrievalMs} />
           <EventTimeline events={events} />
-        </section>
+        </div>
       </main>
     </div>
   );
