@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 import agent
 import db
@@ -50,6 +52,13 @@ async def health() -> HealthResponse:
     return HealthResponse(status=status, services=services)
 
 
-@app.get("/")
-async def root() -> dict[str, str]:
-    return {"service": "nexusolve-backend", "docs": "/docs", "health": "/health"}
+# Serve the built React dashboard from the same origin when present (single-
+# container / Hugging Face deploy). API routes + /ws are registered above, so
+# they take precedence; this mount catches "/" and static assets only.
+_dist = os.getenv("FRONTEND_DIST")
+if _dist and os.path.isdir(_dist):
+    app.mount("/", StaticFiles(directory=_dist, html=True), name="frontend")
+else:
+    @app.get("/")
+    async def root() -> dict[str, str]:
+        return {"service": "nexusolve-backend", "docs": "/docs", "health": "/health"}

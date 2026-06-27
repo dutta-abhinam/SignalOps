@@ -1,7 +1,23 @@
+---
+title: SignalOps
+emoji: 🏭
+colorFrom: blue
+colorTo: indigo
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
 # Nexusolve Manufacturing Copilot
 
 Real-time manufacturing event ingestion with structured storage, vector search,
 and a rolling cache — all latency-instrumented.
+
+> **Live demo (Hugging Face Space):** runs the full stack — Postgres, Qdrant,
+> Redis, FastAPI backend, React dashboard, and the event generator — in a single
+> container (`Dockerfile` at repo root, started by `entrypoint.sh` on port 7860).
+> For local development with the multi-service split, use `docker compose up`
+> (see Cold start below).
 
 ## Stack
 - **Backend**: FastAPI (Python 3.11, fully async)

@@ -93,9 +93,15 @@ async def close_clients(clients: Clients) -> None:
 async def ensure_schema(clients: Clients) -> None:
     async with stage_timer(logger, "ensure_postgres_schema"):
         async with clients.pg_pool.acquire() as conn:
-            await conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS events (
+            # Serialize DDL across concurrent workers — `CREATE TABLE IF NOT EXISTS`
+            # is not atomic against the type catalog, so parallel workers can hit
+            # a duplicate-key error on first boot. A transaction-scoped advisory
+            # lock makes only one worker create the schema; the rest no-op.
+            async with conn.transaction():
+                await conn.execute("SELECT pg_advisory_xact_lock(912737)")
+                await conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS events (
                     event_id       UUID PRIMARY KEY,
                     event_type     TEXT NOT NULL,
                     machine_id     TEXT,
@@ -122,13 +128,18 @@ async def ensure_schema(clients: Clients) -> None:
         existing = await clients.qdrant.get_collections()
         names = {c.name for c in existing.collections}
         if settings.qdrant_collection not in names:
-            await clients.qdrant.create_collection(
-                collection_name=settings.qdrant_collection,
-                vectors_config=qmodels.VectorParams(
-                    size=settings.vector_size,
-                    distance=qmodels.Distance.COSINE,
-                ),
-            )
+            try:
+                await clients.qdrant.create_collection(
+                    collection_name=settings.qdrant_collection,
+                    vectors_config=qmodels.VectorParams(
+                        size=settings.vector_size,
+                        distance=qmodels.Distance.COSINE,
+                    ),
+                )
+            except Exception as exc:  # noqa: BLE001
+                # Another worker created it concurrently (409) — benign.
+                if "already exists" not in str(exc):
+                    raise
 
 
 # --------------------------------------------------------------------------- #
